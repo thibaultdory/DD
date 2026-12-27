@@ -8,7 +8,8 @@ import {
   Wallet, 
   WalletTransaction,
   Rule,
-  AnalyticsResponse
+  AnalyticsResponse,
+  Vacation
 } from '../types';
 import { 
   mockUsers, 
@@ -51,8 +52,44 @@ const listeners: { [key: string]: DataChangeListener[] } = {
   tasks: [],
   privileges: [],
   violations: [],
+  vacations: [],
   contracts: [],
   wallets: []
+};
+
+export const vacationService = {
+  subscribe(listener: DataChangeListener) {
+    listeners.vacations.push(listener);
+    return () => {
+      const index = listeners.vacations.indexOf(listener);
+      if (index !== -1) listeners.vacations.splice(index, 1);
+    };
+  },
+
+  async getVacations(startDate?: string, endDate?: string): Promise<Vacation[]> {
+    if (USE_MOCK_DATA) return [];
+    const response = await api.get('/vacations', {
+      params: { start_date: startDate, end_date: endDate }
+    });
+    return response.data;
+  },
+
+  async createVacation(vacation: Pick<Vacation, 'title' | 'startDate' | 'endDate'>): Promise<Vacation> {
+    const response = await api.post('/vacations', vacation);
+    notifyChange('vacations');
+    return response.data;
+  },
+
+  async updateVacation(vacationId: string, updates: Partial<Pick<Vacation, 'title' | 'startDate' | 'endDate'>>): Promise<Vacation> {
+    const response = await api.put(`/vacations/${vacationId}`, updates);
+    notifyChange('vacations');
+    return response.data;
+  },
+
+  async deleteVacation(vacationId: string): Promise<void> {
+    await api.delete(`/vacations/${vacationId}`);
+    notifyChange('vacations');
+  }
 };
 
 // Fonction pour notifier les changements
@@ -337,11 +374,32 @@ export const taskService = {
   },
 
   // Supprimer une tâche (parents uniquement)
-  async deleteTask(taskId: string, deleteFuture: boolean = false): Promise<void> {
+  async deleteTask(
+    taskId: string,
+    deleteFuture: boolean = false,
+    deleteSeries: boolean = false,
+    deleteMatching: boolean = false,
+  ): Promise<void> {
     if (USE_MOCK_DATA) {
       const index = mockTasks.findIndex(t => t.id === taskId);
       if (index !== -1) {
-        mockTasks.splice(index, 1);
+        const selectedTask = mockTasks[index];
+        const selectedAssignees = [...selectedTask.assignedTo].sort().join(',');
+        const normalizedTitle = selectedTask.title.trim().toLocaleLowerCase('fr');
+        const seriesParentId = selectedTask.parentTaskId || (selectedTask.isRecurring ? selectedTask.id : undefined);
+
+        for (let i = mockTasks.length - 1; i >= 0; i -= 1) {
+          const candidate = mockTasks[i];
+          const sameAssignees = [...candidate.assignedTo].sort().join(',') === selectedAssignees;
+          const sameTitle = candidate.title.trim().toLocaleLowerCase('fr') === normalizedTitle;
+          const deleteCandidate = deleteSeries && seriesParentId
+            ? candidate.id === seriesParentId || candidate.parentTaskId === seriesParentId
+            : deleteMatching
+              ? !candidate.isRecurring && !candidate.parentTaskId && sameTitle && sameAssignees
+              : candidate.id === taskId;
+
+          if (deleteCandidate) mockTasks.splice(i, 1);
+        }
         notifyChange('tasks');
         return;
       }
@@ -349,7 +407,11 @@ export const taskService = {
     }
     
     await api.delete(`/tasks/${taskId}`, {
-      params: { delete_future: deleteFuture }
+      params: {
+        delete_future: deleteFuture,
+        delete_series: deleteSeries,
+        delete_matching: deleteMatching,
+      }
     });
     notifyChange('tasks');
   },

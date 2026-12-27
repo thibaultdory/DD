@@ -1,13 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
-import { Task, Privilege, RuleViolation, Rule } from '../types';
-import { taskService, privilegeService, ruleViolationService, ruleService } from '../services/api';
+import { Task, Privilege, RuleViolation, Rule, Vacation } from '../types';
+import { taskService, privilegeService, ruleViolationService, ruleService, vacationService } from '../services/api';
 import { useAuth } from './AuthContext';
 
 // Event system for notifying components about data changes
-type DataChangeListener = (dataType: 'tasks' | 'privileges' | 'violations') => void;
+type DataChangeListener = (dataType: 'tasks' | 'privileges' | 'violations' | 'vacations') => void;
 const dataChangeListeners: DataChangeListener[] = [];
 
-const notifyDataChange = (dataType: 'tasks' | 'privileges' | 'violations') => {
+const notifyDataChange = (dataType: 'tasks' | 'privileges' | 'violations' | 'vacations') => {
   dataChangeListeners.forEach(listener => listener(dataType));
 };
 
@@ -16,6 +16,7 @@ interface DataCache {
   familyTasks: Task[] | null;
   familyPrivileges: Privilege[] | null;
   familyViolations: RuleViolation[] | null;
+  familyVacations: Vacation[] | null;
   rules: Rule[] | null;
   
   // Loading states
@@ -29,6 +30,7 @@ interface DataCache {
   refreshTasks: () => Promise<void>;
   refreshPrivileges: () => Promise<void>;
   refreshViolations: () => Promise<void>;
+  refreshVacations: () => Promise<void>;
   
   // Event subscription for components
   subscribeToDataChanges: (listener: DataChangeListener) => () => void;
@@ -66,6 +68,7 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
   const [familyTasks, setFamilyTasks] = useState<Task[] | null>(null);
   const [familyPrivileges, setFamilyPrivileges] = useState<Privilege[] | null>(null);
   const [familyViolations, setFamilyViolations] = useState<RuleViolation[] | null>(null);
+  const [familyVacations, setFamilyVacations] = useState<Vacation[] | null>(null);
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
@@ -84,17 +87,19 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
       setInitialLoading(true);
       
       // Fetch all data in parallel
-      const [rulesResponse, tasksResponse, privilegesResponse, violationsResponse] = await Promise.all([
+      const [rulesResponse, tasksResponse, privilegesResponse, violationsResponse, vacationsResponse] = await Promise.all([
         ruleService.getRules(),
         taskService.getTasksForCalendar(),
         privilegeService.getPrivilegesForCalendar(),
-        ruleViolationService.getRuleViolationsForCalendar()
+        ruleViolationService.getRuleViolationsForCalendar(),
+        vacationService.getVacations()
       ]);
 
       setRules(rulesResponse);
       setFamilyTasks(Array.isArray(tasksResponse) ? tasksResponse : []);
       setFamilyPrivileges(Array.isArray(privilegesResponse) ? privilegesResponse : []);
       setFamilyViolations(Array.isArray(violationsResponse) ? violationsResponse : []);
+      setFamilyVacations(Array.isArray(vacationsResponse) ? vacationsResponse : []);
     } catch (error) {
       console.error('Error refreshing family data:', error);
     } finally {
@@ -116,11 +121,12 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
       isRefreshingDateRangeRef.current = true;
       inFlightRangeRef.current.add(rangeKey);
       
-      const [rulesResponse, tasksResponse, privilegesResponse, violationsResponse] = await Promise.all([
+      const [rulesResponse, tasksResponse, privilegesResponse, violationsResponse, vacationsResponse] = await Promise.all([
         rulesRef.current ? Promise.resolve(rulesRef.current) : ruleService.getRules(),
         taskService.getTasksForCalendarRange(startDate, endDate),
         privilegeService.getPrivilegesForCalendarRange(startDate, endDate),
-        ruleViolationService.getRuleViolationsForCalendarRange(startDate, endDate)
+        ruleViolationService.getRuleViolationsForCalendarRange(startDate, endDate),
+        vacationService.getVacations(startDate, endDate)
       ]);
 
       setRules(rulesResponse);
@@ -156,6 +162,16 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
         prevFamilyViolations.forEach(violation => violationMap.set(violation.id, violation));
         newViolations.forEach(violation => violationMap.set(violation.id, violation)); // New violations overwrite old
         return Array.from(violationMap.values());
+      });
+
+      setFamilyVacations(prevFamilyVacations => {
+        const newVacations = Array.isArray(vacationsResponse) ? vacationsResponse : [];
+        if (!prevFamilyVacations) return newVacations;
+
+        const vacationMap = new Map<string, Vacation>();
+        prevFamilyVacations.forEach(vacation => vacationMap.set(vacation.id, vacation));
+        newVacations.forEach(vacation => vacationMap.set(vacation.id, vacation));
+        return Array.from(vacationMap.values());
       });
     } catch (error) {
       console.error('Error refreshing family data for date range:', error);
@@ -211,18 +227,34 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
     }
   };
 
+  const refreshVacations = async () => {
+    if (!authState.currentUser) return;
+    try {
+      setDataLoading(true);
+      const vacationsResponse = await vacationService.getVacations();
+      setFamilyVacations(Array.isArray(vacationsResponse) ? vacationsResponse : []);
+      notifyDataChange('vacations');
+    } catch (error) {
+      console.error('Error refreshing vacations:', error);
+    } finally {
+      setDataLoading(false);
+    }
+  };
+
   // Initialize cache when user logs in
   useEffect(() => {
     if (authState.currentUser) {
       setFamilyTasks([]);
       setFamilyPrivileges([]);
       setFamilyViolations([]);
+      setFamilyVacations([]);
       setInitialLoading(false);
     } else {
       // Clear cache when user logs out
       setFamilyTasks(null);
       setFamilyPrivileges(null);
       setFamilyViolations(null);
+      setFamilyVacations(null);
       setRules(null);
       setInitialLoading(true);
     }
@@ -253,11 +285,17 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
       refreshViolations();
     });
 
+    const unsubscribeVacations = vacationService.subscribe(() => {
+      if (isRefreshingDateRangeRef.current) return;
+      refreshVacations();
+    });
+
     // Cleanup subscriptions on unmount or user change
     return () => {
       unsubscribeTasks();
       unsubscribePrivileges();
       unsubscribeViolations();
+      unsubscribeVacations();
     };
   }, [authState.currentUser]);
 
@@ -374,6 +412,7 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
     familyTasks,
     familyPrivileges,
     familyViolations,
+    familyVacations,
     rules,
     initialLoading,
     dataLoading,
@@ -383,6 +422,7 @@ export const DataCacheProvider: React.FC<DataCacheProviderProps> = ({ children }
     refreshTasks,
     refreshPrivileges,
     refreshViolations,
+    refreshVacations,
     subscribeToDataChanges,
     getUserTasks,
     getUserPrivileges,

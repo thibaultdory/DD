@@ -42,7 +42,8 @@ import {
   ChevronRight,
   Today,
   CalendarViewWeek,
-  CalendarMonth
+  CalendarMonth,
+  BeachAccess
 } from '@mui/icons-material';
 import { 
   format, 
@@ -106,6 +107,7 @@ const Calendar: React.FC = () => {
     familyTasks, 
     familyPrivileges, 
     familyViolations, 
+    familyVacations,
     rules, 
     initialLoading, 
     dataLoading,
@@ -125,7 +127,7 @@ const Calendar: React.FC = () => {
   const [selectedItemType, setSelectedItemType] = useState<'task' | 'privilege' | 'violation' | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
-  const [deleteChoice, setDeleteChoice] = useState<'single' | 'series'>('single');
+  const [deleteChoice, setDeleteChoice] = useState<'single' | 'future' | 'series' | 'matching'>('single');
 
   // Récupérer les enfants de la famille
   const children = authState.family.filter(user => !user.isParent);
@@ -152,6 +154,13 @@ const Calendar: React.FC = () => {
 
   const getViolationColor = () => {
     return TYPE_COLORS.violation.default;
+  };
+
+  const getVacationsForDay = (day: Date) => {
+    const dateKey = format(day, 'yyyy-MM-dd');
+    return (familyVacations || []).filter(
+      vacation => vacation.startDate <= dateKey && vacation.endDate >= dateKey
+    );
   };
 
   const getFirstName = (fullName: string): string => {
@@ -351,7 +360,7 @@ const Calendar: React.FC = () => {
 
   const handleDeleteTask = (task: Task) => {
     setTaskToDelete(task);
-    setDeleteChoice('single'); // Default to single instance
+    setDeleteChoice(task.isRecurring && !task.parentTaskId ? 'series' : 'single');
     setDeleteDialogOpen(true);
   };
 
@@ -359,15 +368,12 @@ const Calendar: React.FC = () => {
     if (!taskToDelete) return;
 
     try {
-      // Determine if we should delete future instances based on user choice
-      let deleteFuture = false;
-      
-      if (taskToDelete.isRecurring || taskToDelete.parentTaskId) {
-        // For any recurring task (parent or instance), respect user's choice
-        deleteFuture = deleteChoice === 'series';
-      }
-      
-      await taskService.deleteTask(taskToDelete.id, deleteFuture);
+      await taskService.deleteTask(
+        taskToDelete.id,
+        deleteChoice === 'future',
+        deleteChoice === 'series',
+        deleteChoice === 'matching',
+      );
       setDeleteDialogOpen(false);
       setTaskToDelete(null);
       // Data will be updated via cache subscription
@@ -432,6 +438,7 @@ const Calendar: React.FC = () => {
     const dayTasks = getTasksForDay(day);
     const dayPrivileges = getPrivilegesForDay(day);
     const dayViolations = getViolationsForDay(day);
+    const dayVacations = getVacationsForDay(day);
     const isCurrentMonth = calendarView === 'week' || isSameMonth(day, selectedDate);
     
     return (
@@ -468,6 +475,28 @@ const Calendar: React.FC = () => {
               {format(day, 'd')}
             </Typography>
           )}
+
+          {dayVacations.map(vacation => (
+            <Box
+              key={vacation.id}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.5,
+                mb: 0.75,
+                px: 0.75,
+                py: 0.5,
+                borderRadius: 1,
+                bgcolor: '#e0f7fa',
+                color: '#006064'
+              }}
+            >
+              <BeachAccess sx={{ fontSize: 16 }} />
+              <Typography variant="caption" sx={{ fontWeight: 700 }} noWrap>
+                Vacances · {vacation.title}
+              </Typography>
+            </Box>
+          ))}
           
           {/* Tâches */}
           {dayTasks.length > 0 && (
@@ -840,7 +869,7 @@ const Calendar: React.FC = () => {
             </Box>
           )}
 
-          {dayTasks.length === 0 && dayPrivileges.length === 0 && dayViolations.length === 0 && (
+          {dayTasks.length === 0 && dayPrivileges.length === 0 && dayViolations.length === 0 && dayVacations.length === 0 && (
             <Typography 
               variant="caption" 
               color="text.secondary" 
@@ -886,7 +915,8 @@ const Calendar: React.FC = () => {
           const dayTasks = getTasksForDay(day);
           const dayPrivileges = getPrivilegesForDay(day);
           const dayViolations = getViolationsForDay(day);
-          const hasEvents = dayTasks.length > 0 || dayPrivileges.length > 0 || dayViolations.length > 0;
+          const dayVacations = getVacationsForDay(day);
+          const hasEvents = dayTasks.length > 0 || dayPrivileges.length > 0 || dayViolations.length > 0 || dayVacations.length > 0;
           
           return (
             <Paper 
@@ -937,6 +967,25 @@ const Calendar: React.FC = () => {
               {/* Day Content */}
               {hasEvents ? (
                 <Box>
+                  {dayVacations.map(vacation => (
+                    <Paper
+                      key={vacation.id}
+                      elevation={0}
+                      sx={{
+                        p: 1.5,
+                        mb: 2,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        bgcolor: '#e0f7fa',
+                        color: '#006064',
+                        border: '1px solid #80deea'
+                      }}
+                    >
+                      <BeachAccess />
+                      <Typography sx={{ fontWeight: 700 }}>Vacances · {vacation.title}</Typography>
+                    </Paper>
+                  ))}
                   {/* Tasks */}
                   {dayTasks.length > 0 && (
                     <Box sx={{ mb: dayPrivileges.length > 0 || dayViolations.length > 0 ? 2 : 0 }}>
@@ -1684,27 +1733,13 @@ const Calendar: React.FC = () => {
                     <strong>Options de suppression :</strong>
                     <Box sx={{ mt: 2 }}>
                       <FormControl component="fieldset">
-                        <RadioGroup
-                          value={deleteChoice}
-                          onChange={(e) => setDeleteChoice(e.target.value as 'single' | 'series')}
-                        >
-                          <FormControlLabel
-                            value="single"
-                            control={<Radio />}
-                            label={
-                              taskToDelete.parentTaskId 
-                                ? "Supprimer uniquement cette occurrence" 
-                                : "Supprimer uniquement cette occurrence (garder les futures)"
-                            }
-                          />
+                        <RadioGroup value={deleteChoice} onChange={(e) => setDeleteChoice(e.target.value as typeof deleteChoice)}>
+                          {taskToDelete.parentTaskId && <FormControlLabel value="single" control={<Radio />} label="Supprimer uniquement cette occurrence" />}
+                          {taskToDelete.parentTaskId && <FormControlLabel value="future" control={<Radio />} label="Supprimer cette occurrence et toutes les suivantes" />}
                           <FormControlLabel
                             value="series"
                             control={<Radio />}
-                            label={
-                              taskToDelete.parentTaskId
-                                ? "Supprimer cette occurrence et toutes les occurrences futures"
-                                : "Supprimer cette tâche et toutes les occurrences futures"
-                            }
+                            label="Supprimer toute la série (passé et futur)"
                           />
                         </RadioGroup>
                       </FormControl>
@@ -1713,8 +1748,17 @@ const Calendar: React.FC = () => {
                 )}
                 
                 {!taskToDelete.isRecurring && !taskToDelete.parentTaskId && (
-                  <><br /><br />
-                  <strong>Note :</strong> Cette tâche sera définitivement supprimée.
+                  <>
+                    <br /><br />
+                    <strong>Options de suppression :</strong>
+                    <Box sx={{ mt: 2 }}>
+                      <FormControl component="fieldset">
+                        <RadioGroup value={deleteChoice} onChange={(e) => setDeleteChoice(e.target.value as typeof deleteChoice)}>
+                          <FormControlLabel value="single" control={<Radio />} label="Supprimer uniquement cette tâche" />
+                          <FormControlLabel value="matching" control={<Radio />} label="Supprimer toutes les tâches du même nom pour les mêmes enfants" />
+                        </RadioGroup>
+                      </FormControl>
+                    </Box>
                   </>
                 )}
               </>

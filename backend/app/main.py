@@ -27,6 +27,7 @@ from app.routers.contracts import router as contracts_router
 from app.routers.wallets import router as wallets_router
 from datetime import date
 from app.routers.analytics import router as analytics_router
+from app.routers.vacations import router as vacations_router
 from app.core.dependencies import validate_csrf
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ app.include_router(rule_violations_router, prefix="/api", tags=["rule-violations
 app.include_router(contracts_router, prefix="/api", tags=["contracts"], dependencies=csrf_dependencies)
 app.include_router(wallets_router, prefix="/api", tags=["wallets"], dependencies=csrf_dependencies)
 app.include_router(analytics_router, prefix="/api", tags=["analytics"], dependencies=csrf_dependencies)
+app.include_router(vacations_router, prefix="/api", tags=["vacations"], dependencies=csrf_dependencies)
 # Rules endpoints
 from app.routers.rules import router as rules_router
 app.include_router(rules_router, prefix="/api", tags=["rules"], dependencies=csrf_dependencies)

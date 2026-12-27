@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional
 from uuid import UUID
 from datetime import date
@@ -12,6 +12,7 @@ class TaskCreate(BaseModel):
     dueDate: date  # Pour les tâches récurrentes, c'est la date de début
     isRecurring: bool = False
     weekdays: Optional[List[int]] = None  # 1-7 pour lundi-dimanche
+    recurrenceIntervalWeeks: int = Field(1, ge=1, le=52)
     endDate: Optional[date] = None  # Pour les tâches récurrentes, date de fin optionnelle (par défaut 1 an)
 
 class TaskUpdate(BaseModel):
@@ -22,7 +23,20 @@ class TaskUpdate(BaseModel):
     completed: Optional[bool]
     isRecurring: Optional[bool]
     weekdays: Optional[List[int]]  # 1-7 pour lundi-dimanche
+    recurrenceIntervalWeeks: Optional[int] = Field(None, ge=1, le=52)
     endDate: Optional[date] = None  # Pour les tâches récurrentes, date de fin optionnelle
+
+
+class VacationCreate(BaseModel):
+    title: str
+    startDate: date
+    endDate: date
+
+
+class VacationUpdate(BaseModel):
+    title: Optional[str]
+    startDate: Optional[date]
+    endDate: Optional[date]
 
 class PrivilegeCreate(BaseModel):
     title: str

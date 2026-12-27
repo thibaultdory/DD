@@ -27,6 +27,8 @@ class Task(Base):
     is_recurring = Column(Boolean, default=False, nullable=False)
     # Stocke les jours de la semaine (1-7 pour lundi-dimanche)
     weekdays = Column(ARRAY(Integer), nullable=True)
+    # Intervalle entre les semaines actives (1 = chaque semaine, 2 = une semaine sur deux)
+    recurrence_interval_weeks = Column(Integer, default=1, nullable=False)
     # Date de fin pour les tâches récurrentes
     end_date = Column(Date, nullable=True)
     # ID de la tâche parente si c'est une instance d'une tâche récurrente

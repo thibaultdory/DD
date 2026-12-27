@@ -5,6 +5,7 @@ from sqlalchemy.orm import selectinload
 import logging
 from app.models.task import Task, task_assignments
 from app.core.database import AsyncSessionLocal
+from app.core.recurrence import should_generate_recurrence_instance
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,15 @@ async def create_recurring_task_instances():
                 for weekday in task.weekdays:
                     # Calcule la date pour ce jour de la semaine
                     task_date = start_of_next_week + timedelta(days=weekday-1)
+
+                    if not should_generate_recurrence_instance(
+                        task.due_date,
+                        task_date,
+                        task.weekdays,
+                        task.recurrence_interval_weeks,
+                        task.end_date,
+                    ):
+                        continue
                     
                     # Vérifie si une instance existe déjà pour cette date
                     stmt = select(Task).where(

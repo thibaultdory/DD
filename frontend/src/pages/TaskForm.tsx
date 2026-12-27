@@ -45,6 +45,7 @@ const TaskForm: React.FC = () => {
   const [assignedTo, setAssignedTo] = useState<string[]>([]);
   const [isRecurring, setIsRecurring] = useState(false);
   const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [recurrenceIntervalWeeks, setRecurrenceIntervalWeeks] = useState(1);
   const [endDate, setEndDate] = useState<Date | null>(null);
   const [endDateMode, setEndDateMode] = useState<'duration' | 'specific'>('duration');
   const [durationNumber, setDurationNumber] = useState<number>(4);
@@ -80,6 +81,7 @@ const TaskForm: React.FC = () => {
             // Utiliser baseTask (parente ou elle-même) pour préremplir les champs de récurrence
             setIsRecurring(baseTask.isRecurring);
             setWeekdays(baseTask.weekdays || []);
+            setRecurrenceIntervalWeeks(baseTask.recurrenceIntervalWeeks || 1);
             if (baseTask.endDate) {
               setEndDate(new Date(baseTask.endDate));
               setEndDateMode('specific');
@@ -171,6 +173,7 @@ const TaskForm: React.FC = () => {
           assignedTo,
           isRecurring,
           weekdays: isRecurring ? weekdays : undefined,
+          recurrenceIntervalWeeks: isRecurring ? recurrenceIntervalWeeks : 1,
           endDate: formattedEndDate
         });
         setSuccess('Tâche mise à jour avec succès');
@@ -184,6 +187,7 @@ const TaskForm: React.FC = () => {
           createdBy: authState.currentUser?.id || '',
           isRecurring,
           weekdays: isRecurring ? weekdays : undefined,
+          recurrenceIntervalWeeks: isRecurring ? recurrenceIntervalWeeks : 1,
           endDate: formattedEndDate
         });
         setSuccess('Tâche créée avec succès');
@@ -316,6 +320,26 @@ const TaskForm: React.FC = () => {
               </ToggleButtonGroup>
               <FormHelperText>
                 Sélectionnez les jours où la tâche doit être répétée
+              </FormHelperText>
+            </FormControl>
+          )}
+
+          {isRecurring && (
+            <FormControl fullWidth sx={{ mb: 2 }}>
+              <InputLabel id="recurrence-interval-label">Fréquence</InputLabel>
+              <Select
+                labelId="recurrence-interval-label"
+                value={recurrenceIntervalWeeks}
+                label="Fréquence"
+                onChange={(e) => setRecurrenceIntervalWeeks(Number(e.target.value))}
+              >
+                <MenuItem value={1}>Chaque semaine</MenuItem>
+                <MenuItem value={2}>Une semaine sur deux</MenuItem>
+                <MenuItem value={3}>Toutes les 3 semaines</MenuItem>
+                <MenuItem value={4}>Toutes les 4 semaines</MenuItem>
+              </Select>
+              <FormHelperText>
+                Le cycle commence pendant la semaine de la date de début.
               </FormHelperText>
             </FormControl>
           )}

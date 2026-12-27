@@ -1,12 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, delete
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_parent
+from app.core.recurrence import matches_recurrence_date
 from app.models.task import Task, task_assignments
 from app.models.user import User
 from app.schemas import TaskCreate, TaskUpdate
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 import logging  # Import logging
 from typing import List
@@ -32,6 +33,7 @@ async def serialize_task(task: Task, db: AsyncSession):
         "createdAt": task.created_at.isoformat(),
         "isRecurring": task.is_recurring,
         "weekdays": task.weekdays if task.weekdays else None,
+        "recurrenceIntervalWeeks": task.recurrence_interval_weeks,
         "endDate": task.end_date.isoformat() if task.end_date else None,
         "parentTaskId": str(task.parent_task_id) if task.parent_task_id else None,
     }
@@ -48,6 +50,7 @@ def serialize_task_with_assignments(task: Task, assigned_user_ids: list[UUID], c
         "createdAt": task.created_at.isoformat(),
         "isRecurring": task.is_recurring,
         "weekdays": task.weekdays if task.weekdays else None,
+        "recurrenceIntervalWeeks": task.recurrence_interval_weeks,
         "endDate": task.end_date.isoformat() if task.end_date else None,
         "parentTaskId": str(task.parent_task_id) if task.parent_task_id else None,
     }
@@ -167,7 +170,6 @@ async def get_tasks_by_date(due_date: date, current_user: User = Depends(get_cur
     tasks = result.scalars().all()
     return await serialize_tasks(tasks, db)
 
-from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
 
 def get_next_weekday(start_date: date, target_weekday: int) -> date:
@@ -200,6 +202,7 @@ async def create_task(task_in: TaskCreate, parent: User = Depends(require_parent
                 created_by=parent.id,
                 is_recurring=task_in.isRecurring,
                 weekdays=task_in.weekdays if task_in.isRecurring else None,
+                recurrence_interval_weeks=task_in.recurrenceIntervalWeeks if task_in.isRecurring else 1,
                 end_date=task_in.endDate if task_in.isRecurring else None,
             )
             db.add(task)
@@ -223,7 +226,12 @@ async def create_task(task_in: TaskCreate, parent: User = Depends(require_parent
                 one_day = timedelta(days=1)
 
                 while current <= end_date:
-                    if current != task_in.dueDate and current.isoweekday() in task.weekdays:
+                    if current != task_in.dueDate and matches_recurrence_date(
+                        task_in.dueDate,
+                        current,
+                        task.weekdays,
+                        task.recurrence_interval_weeks,
+                    ):
                         instance = Task(
                             title=task.title,
                             description=task.description,
@@ -331,6 +339,8 @@ async def update_task(task_id: UUID, updates: TaskUpdate, current_user: User = D
             task.is_recurring = data["isRecurring"]
         if "weekdays" in data:
             task.weekdays = data["weekdays"]
+        if "recurrenceIntervalWeeks" in data:
+            task.recurrence_interval_weeks = data["recurrenceIntervalWeeks"]
         if "endDate" in data:
             task.end_date = data["endDate"]
         if "assignedTo" in data:
@@ -358,9 +368,11 @@ async def update_task(task_id: UUID, updates: TaskUpdate, current_user: User = D
         # Si nécessaire, mettre à jour/REGÉNÉRER les instances futures
         # ---------------------------------------------------------------
 
-        # 1) End date / weekdays change requires full regeneration of instances
+        # 1) A schedule change requires full regeneration of instances
         regenerate_instances = False
-        if is_recurring_parent and any(k in data for k in ["endDate", "weekdays"]):
+        if is_recurring_parent and any(
+            k in data for k in ["dueDate", "endDate", "weekdays", "recurrenceIntervalWeeks"]
+        ):
             regenerate_instances = True
 
         if regenerate_instances:
@@ -373,6 +385,8 @@ async def update_task(task_id: UUID, updates: TaskUpdate, current_user: User = D
                 task.end_date = data["endDate"]
             if "weekdays" in data:
                 task.weekdays = data["weekdays"]
+            if "recurrenceIntervalWeeks" in data:
+                task.recurrence_interval_weeks = data["recurrenceIntervalWeeks"]
 
             # Delete ALL existing instances (children of this parent)
             result = await db.execute(select(Task).where(Task.parent_task_id == task_id))
@@ -393,7 +407,12 @@ async def update_task(task_id: UUID, updates: TaskUpdate, current_user: User = D
             one_day = timedelta(days=1)
 
             while current <= end_date:
-                if current.isoweekday() in weekdays:
+                if matches_recurrence_date(
+                    task.due_date,
+                    current,
+                    weekdays,
+                    task.recurrence_interval_weeks,
+                ):
                     new_instance = Task(
                         title=task.title,
                         description=task.description,
@@ -493,6 +512,8 @@ async def complete_task(task_id: UUID, current_user: User = Depends(get_current_
 async def delete_task(
     task_id: UUID,
     delete_future: bool = False,  # Si True, supprime aussi les instances futures pour une tâche récurrente
+    delete_series: bool = False,
+    delete_matching: bool = False,
     parent: User = Depends(require_parent),
     db: AsyncSession = Depends(get_db)
 ):
@@ -503,7 +524,108 @@ async def delete_task(
     # All parents can delete any task
 
     try:
-        logger.info(f"Deleting task {task_id} (delete_future={delete_future})")
+        logger.info(
+            "Deleting task %s (delete_future=%s, delete_series=%s, delete_matching=%s)",
+            task_id,
+            delete_future,
+            delete_series,
+            delete_matching,
+        )
+
+        if sum([delete_future, delete_series, delete_matching]) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Choose only one bulk deletion mode",
+            )
+
+        if delete_series:
+            series_parent_id = task.parent_task_id or (task.id if task.is_recurring else None)
+            if not series_parent_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="This task does not belong to a recurring series",
+                )
+
+            result = await db.execute(
+                select(Task.id).where(Task.parent_task_id == series_parent_id)
+            )
+            child_ids = list(result.scalars().all())
+            task_ids = [series_parent_id, *child_ids]
+
+            await db.execute(
+                delete(task_assignments).where(task_assignments.c.task_id.in_(task_ids))
+            )
+            if child_ids:
+                await db.execute(delete(Task).where(Task.id.in_(child_ids)))
+            await db.execute(delete(Task).where(Task.id == series_parent_id))
+
+            await db.commit()
+            logger.info(
+                "Deleted complete recurring series %s (%s children)",
+                series_parent_id,
+                len(child_ids),
+            )
+            return {"success": True, "deletedCount": len(task_ids)}
+
+        if delete_matching:
+            if task.parent_task_id or task.is_recurring:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Use recurring-series deletion for this task",
+                )
+
+            selected_assignments = await db.execute(
+                select(task_assignments.c.user_id).where(
+                    task_assignments.c.task_id == task.id
+                )
+            )
+            selected_user_ids = set(selected_assignments.scalars().all())
+            normalized_title = task.title.strip().lower()
+
+            result = await db.execute(
+                select(Task).where(
+                    Task.parent_task_id.is_(None),
+                    Task.is_recurring == False,
+                    func.lower(func.trim(Task.title)) == normalized_title,
+                )
+            )
+            candidates = result.scalars().all()
+            matching_ids: list[UUID] = []
+
+            for candidate in candidates:
+                child_result = await db.execute(
+                    select(func.count(Task.id)).where(Task.parent_task_id == candidate.id)
+                )
+                if child_result.scalar_one() != 0:
+                    continue
+
+                assignment_result = await db.execute(
+                    select(task_assignments.c.user_id).where(
+                        task_assignments.c.task_id == candidate.id
+                    )
+                )
+                if set(assignment_result.scalars().all()) == selected_user_ids:
+                    matching_ids.append(candidate.id)
+
+            if not matching_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No matching tasks found",
+                )
+
+            await db.execute(
+                delete(task_assignments).where(
+                    task_assignments.c.task_id.in_(matching_ids)
+                )
+            )
+            await db.execute(delete(Task).where(Task.id.in_(matching_ids)))
+            await db.commit()
+            logger.info(
+                "Deleted %s matching standalone tasks for %s",
+                len(matching_ids),
+                task_id,
+            )
+            return {"success": True, "deletedCount": len(matching_ids)}
         
         # Si c'est une instance d'une tâche récurrente
         if task.parent_task_id:
@@ -529,9 +651,9 @@ async def delete_task(
                     logger.debug(f"Deleting instance {instance.id}")
                     await db.delete(instance)
 
-                # Mettre à jour la date de fin de la tâche parente si nécessaire
+                # Empêcher le planificateur de recréer les occurrences supprimées.
                 parent_task = await db.get(Task, parent_task_id)
-                if parent_task and parent_task.end_date and parent_task.end_date >= selected_date:
+                if parent_task:
                     parent_task.end_date = selected_date - timedelta(days=1)
             else:
                 # Supprimer uniquement cette instance
@@ -539,23 +661,10 @@ async def delete_task(
                 await db.delete(task)
         # Si c'est une tâche récurrente parente
         elif task.is_recurring:
-            if delete_future:
-                logger.info(f"Deleting future instances of recurring task {task_id}")
-                # Supprimer toutes les instances futures
-                today = date.today()
-                result = await db.execute(
-                    select(Task).where(
-                        Task.parent_task_id == task_id,
-                        Task.due_date >= today
-                    )
-                )
-                future_instances = result.scalars().all()
-                logger.debug(f"Found {len(future_instances)} future instances to delete.")
-                for instance in future_instances:
-                    logger.debug(f"Deleting instance {instance.id}")
-                    await db.delete(instance)
-            logger.debug(f"Deleting recurring task parent {task_id}")
-            await db.delete(task)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Choose complete-series deletion for a recurring parent task",
+            )
         # Si c'est une tâche normale
         else:
             logger.debug(f"Deleting non-recurring task {task_id}")
@@ -564,6 +673,9 @@ async def delete_task(
         await db.commit()
         logger.info(f"Successfully deleted task {task_id} and relevant instances.")
         return {"success": True}
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as e:
         logger.error(f"Failed to delete task {task_id}: {e}", exc_info=True)
         await db.rollback()

@@ -19,9 +19,19 @@ export interface Task {
   createdAt: string;
   isRecurring: boolean;
   weekdays?: number[]; // 1-7 pour lundi-dimanche
+  recurrenceIntervalWeeks?: number; // 1 = chaque semaine, 2 = une semaine sur deux
   endDate?: string; // Date de fin pour les tâches récurrentes
   parentTaskId?: string; // ID de la tâche parente si c'est une instance d'une tâche récurrente
   canModify?: boolean; // Permission flag for calendar view
+}
+
+export interface Vacation {
+  id: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 // Types pour les privilèges

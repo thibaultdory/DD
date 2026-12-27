@@ -94,6 +94,7 @@ const Header: React.FC = () => {
                     <>
                       <MenuItem onClick={() => handleNavigation('/contracts')}>Contrats</MenuItem>
                       <MenuItem onClick={() => handleNavigation('/rules')}>Règles</MenuItem>
+                      <MenuItem onClick={() => handleNavigation('/vacations')}>Vacances</MenuItem>
                       <MenuItem onClick={() => handleNavigation('/wallet')}>Portefeuilles</MenuItem>
                     </>
                   )}
@@ -132,8 +133,15 @@ const Header: React.FC = () => {
                 </Button>
                 {authState.currentUser?.isParent && (
                   <>
-                    <Button 
-                      color="inherit" 
+                    <Button
+                      color="inherit"
+                      onClick={() => navigate('/vacations')}
+                      sx={{ whiteSpace: 'nowrap' }}
+                    >
+                      Vacances
+                    </Button>
+                    <Button
+                      color="inherit"
                       onClick={() => navigate('/contracts')}
                       sx={{ whiteSpace: 'nowrap' }}
                     >

@@ -7,3 +7,4 @@ from app.models.rule import Rule
 from app.models.contract import Contract
 from app.models.contract_rule import contract_rules
 from app.models.wallet import Wallet, WalletTransaction
+from app.models.vacation import Vacation

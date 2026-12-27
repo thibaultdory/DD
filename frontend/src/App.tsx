@@ -20,6 +20,7 @@ import TaskForm from './pages/TaskForm';
 import PrivilegeForm from './pages/PrivilegeForm';
 import ViolationForm from './pages/ViolationForm';
 import Analytics from './pages/Analytics';
+import Vacations from './pages/Vacations';
 
 // Theme de l'application
 const theme = createTheme({
@@ -46,7 +47,7 @@ const App: React.FC = () => {
                 <Route path="/login" element={<Login />} />
                 
                 {/* Routes protegees (necessitent une authentification) */}
-                <Route 
+                <Route
                   path="/" 
                   element={
                     <ProtectedRoute>
@@ -155,13 +156,22 @@ const App: React.FC = () => {
                   } 
                 />
                 
-                <Route 
-                  path="/analytics" 
+                <Route
+                  path="/vacations"
+                  element={
+                    <ProtectedRoute requireParent>
+                      <Vacations />
+                    </ProtectedRoute>
+                  }
+                />
+
+                <Route
+                  path="/analytics"
                   element={
                     <ProtectedRoute>
                       <Analytics />
                     </ProtectedRoute>
-                  } 
+                  }
                 />
                 
                 {/* Redirection par defaut */}

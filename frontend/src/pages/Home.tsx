@@ -20,7 +20,8 @@ import {
   FormControl,
   FormControlLabel,
   RadioGroup,
-  Radio
+  Radio,
+  Alert
 } from '@mui/material';
 import { 
   CheckCircle,
@@ -30,12 +31,13 @@ import {
   Undo,
   Check,
   Edit,
-  Delete
+  Delete,
+  BeachAccess
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useDataCache } from '../contexts/DataCacheContext';
-import { Task, RuleViolation } from '../types';
+import { Task, RuleViolation, Vacation } from '../types';
 import { taskService } from '../services/api';
 import Layout from '../components/Layout/Layout';
 import { isPast as dateFnIsPast, isToday as dateFnIsToday, parseISO, format, addDays, subDays, isSameDay, startOfDay } from 'date-fns';
@@ -72,9 +74,9 @@ const TYPE_COLORS = {
 // Timeline item type
 interface TimelineItem {
   id: string;
-  type: 'task' | 'violation';
+  type: 'task' | 'violation' | 'vacation';
   date: string;
-  data: Task | RuleViolation;
+  data: Task | RuleViolation | Vacation;
 }
 
 const Home: React.FC = () => {
@@ -92,6 +94,7 @@ const Home: React.FC = () => {
   const {
     familyTasks, 
     familyViolations, 
+    familyVacations,
     rules,
     initialLoading,
     refreshFamilyDataForDateRange,
@@ -105,7 +108,7 @@ const Home: React.FC = () => {
   const [loadingFuture, setLoadingFuture] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
-  const [deleteChoice, setDeleteChoice] = useState<'single' | 'series'>('single');
+  const [deleteChoice, setDeleteChoice] = useState<'single' | 'future' | 'series' | 'matching'>('single');
   const [initialTimelineLoaded, setInitialTimelineLoaded] = useState(false);
   
   // Date range for loaded data
@@ -115,6 +118,10 @@ const Home: React.FC = () => {
   });
 
   const children = authState.family.filter(user => !user.isParent);
+  const todayKey = format(new Date(), 'yyyy-MM-dd');
+  const todayVacation = (familyVacations || []).find(
+    vacation => vacation.startDate <= todayKey && vacation.endDate >= todayKey
+  );
 
   // Utility functions for colors (consistent with calendar)
   const getChildColorScheme = (userId: string) => {
@@ -141,7 +148,7 @@ const Home: React.FC = () => {
   };
 
   // Create timeline items from tasks and violations for a specific date range
-  const createTimelineItemsForRange = useCallback((tasks: Task[], violations: RuleViolation[], startDate: Date, endDate: Date): TimelineItem[] => {
+  const createTimelineItemsForRange = useCallback((tasks: Task[], violations: RuleViolation[], vacations: Vacation[], startDate: Date, endDate: Date): TimelineItem[] => {
     const items: TimelineItem[] = [];
     // Normalize range dates to the start of the day for accurate comparison
     const rangeStart = startOfDay(startDate);
@@ -189,6 +196,24 @@ const Home: React.FC = () => {
         data: violation
       });
     });
+
+    vacations.forEach(vacation => {
+      let current = startOfDay(parseISO(vacation.startDate));
+      const vacationEnd = startOfDay(parseISO(vacation.endDate));
+      if (current < rangeStart) current = rangeStart;
+      const lastDay = vacationEnd < endDate ? vacationEnd : startOfDay(endDate);
+
+      while (current <= lastDay) {
+        const dateKey = format(current, 'yyyy-MM-dd');
+        items.push({
+          id: `vacation-${vacation.id}-${dateKey}`,
+          type: 'vacation',
+          date: dateKey,
+          data: vacation
+        });
+        current = addDays(current, 1);
+      }
+    });
     
     // Sort by date (oldest first for chronological timeline)
     return items.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -196,8 +221,8 @@ const Home: React.FC = () => {
 
   // Filter data based on selected child
   const getFilteredData = useCallback(() => {
-    if (!familyTasks || !familyViolations) {
-      return { tasks: [], violations: [] };
+    if (!familyTasks || !familyViolations || !familyVacations) {
+      return { tasks: [], violations: [], vacations: [] };
     }
     
     let filteredTasks: Task[] = [];
@@ -224,8 +249,8 @@ const Home: React.FC = () => {
       );
     }
     
-    return { tasks: filteredTasks, violations: filteredViolations };
-  }, [familyTasks, familyViolations, selectedChild, authState.currentUser, getCalendarTasks]);
+    return { tasks: filteredTasks, violations: filteredViolations, vacations: familyVacations };
+  }, [familyTasks, familyViolations, familyVacations, selectedChild, authState.currentUser, getCalendarTasks]);
 
   // Load initial data and setup timeline - ONLY ONCE
   useEffect(() => {
@@ -260,18 +285,18 @@ const Home: React.FC = () => {
     
     // Only create initial timeline if we don't have any items yet
     if (timelineItems.length === 0) {
-      const { tasks, violations } = getFilteredData();
-      const items = createTimelineItemsForRange(tasks, violations, dateRange.start, dateRange.end);
+      const { tasks, violations, vacations } = getFilteredData();
+      const items = createTimelineItemsForRange(tasks, violations, vacations, dateRange.start, dateRange.end);
       setTimelineItems(items);
     }
-  }, [initialTimelineLoaded, familyTasks, familyViolations, timelineItems.length, getFilteredData, createTimelineItemsForRange, dateRange]);
+  }, [initialTimelineLoaded, familyTasks, familyViolations, familyVacations, timelineItems.length, getFilteredData, createTimelineItemsForRange, dateRange]);
 
   // Handle child filter changes - recreate timeline only when child selection changes
   useEffect(() => {
     if (!initialTimelineLoaded) return;
     
-    const { tasks, violations } = getFilteredData();
-    const items = createTimelineItemsForRange(tasks, violations, dateRange.start, dateRange.end);
+    const { tasks, violations, vacations } = getFilteredData();
+    const items = createTimelineItemsForRange(tasks, violations, vacations, dateRange.start, dateRange.end);
     setTimelineItems(items);
   }, [selectedChild]); // Only depend on selectedChild, not all the data
 
@@ -279,10 +304,10 @@ const Home: React.FC = () => {
   useEffect(() => {
     if (!initialTimelineLoaded || !familyTasks || !familyViolations) return;
     
-    const { tasks, violations } = getFilteredData();
-    const items = createTimelineItemsForRange(tasks, violations, dateRange.start, dateRange.end);
+    const { tasks, violations, vacations } = getFilteredData();
+    const items = createTimelineItemsForRange(tasks, violations, vacations, dateRange.start, dateRange.end);
     setTimelineItems(items);
-  }, [familyTasks, familyViolations, getFilteredData, createTimelineItemsForRange, dateRange, initialTimelineLoaded]); // React to data changes
+  }, [familyTasks, familyViolations, familyVacations, getFilteredData, createTimelineItemsForRange, dateRange, initialTimelineLoaded]); // React to data changes
 
   // useLayoutEffect for scroll stabilization after timelineItems change
   useLayoutEffect(() => {
@@ -410,10 +435,11 @@ const Home: React.FC = () => {
       // These should be the updated values if DataCacheProvider updates them and causes re-render/callback recreation.
       const itemsToProcessTasks = familyTasks || [];
       const itemsToProcessViolations = familyViolations || [];
+      const vacationsToProcess = familyVacations || [];
 
       // Create new items ONLY for the new date range (newStart to fetchEndDate)
       // Pass the potentially updated familyTasks/Violations from context here.
-      const newItems = createTimelineItemsForRange(itemsToProcessTasks, itemsToProcessViolations, newStart, fetchEndDate);
+      const newItems = createTimelineItemsForRange(itemsToProcessTasks, itemsToProcessViolations, vacationsToProcess, newStart, fetchEndDate);
       
       setTimelineItems(prevItems => {
         const existingItemIds = new Set(prevItems.map(item => item.id));
@@ -439,7 +465,7 @@ const Home: React.FC = () => {
     } finally {
       setLoadingPast(false);
     }
-  }, [loadingPast, loadingFuture, initialTimelineLoaded, dateRange.start, refreshFamilyDataForDateRange, getFilteredData, createTimelineItemsForRange, familyTasks, familyViolations]);
+  }, [loadingPast, loadingFuture, initialTimelineLoaded, dateRange.start, refreshFamilyDataForDateRange, getFilteredData, createTimelineItemsForRange, familyTasks, familyViolations, familyVacations]);
 
   // Load more data in future direction - APPEND new items to end
   const loadFutureData = useCallback(async () => {
@@ -477,10 +503,11 @@ const Home: React.FC = () => {
       
       const itemsToProcessTasksFuture = familyTasks || [];
       const itemsToProcessViolationsFuture = familyViolations || [];
+      const vacationsToProcessFuture = familyVacations || [];
 
       // Create new items ONLY for the new date range (fetchStartDate to newEnd)
       // Pass the potentially updated familyTasks/Violations from context here.
-      const newItems = createTimelineItemsForRange(itemsToProcessTasksFuture, itemsToProcessViolationsFuture, fetchStartDate, newEnd);
+      const newItems = createTimelineItemsForRange(itemsToProcessTasksFuture, itemsToProcessViolationsFuture, vacationsToProcessFuture, fetchStartDate, newEnd);
       
       setTimelineItems(prevItems => {
         const existingItemIds = new Set(prevItems.map(item => item.id));
@@ -506,7 +533,7 @@ const Home: React.FC = () => {
     } finally {
       setLoadingFuture(false);
     }
-  }, [loadingPast, loadingFuture, initialTimelineLoaded, dateRange.end, refreshFamilyDataForDateRange, getFilteredData, createTimelineItemsForRange, familyTasks, familyViolations]);
+  }, [loadingPast, loadingFuture, initialTimelineLoaded, dateRange.end, refreshFamilyDataForDateRange, getFilteredData, createTimelineItemsForRange, familyTasks, familyViolations, familyVacations]);
 
   // Improved scroll event handler for infinite scroll with extensive logging
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
@@ -565,7 +592,7 @@ const Home: React.FC = () => {
 
   const handleDeleteTask = (task: Task) => {
     setTaskToDelete(task);
-    setDeleteChoice('single'); // Default to single instance
+    setDeleteChoice(task.isRecurring && !task.parentTaskId ? 'series' : 'single');
     setDeleteDialogOpen(true);
   };
 
@@ -573,15 +600,12 @@ const Home: React.FC = () => {
     if (!taskToDelete) return;
 
     try {
-      // Determine if we should delete future instances based on user choice
-      let deleteFuture = false;
-      
-      if (taskToDelete.isRecurring || taskToDelete.parentTaskId) {
-        // For any recurring task (parent or instance), respect user's choice
-        deleteFuture = deleteChoice === 'series';
-      }
-      
-      await taskService.deleteTask(taskToDelete.id, deleteFuture);
+      await taskService.deleteTask(
+        taskToDelete.id,
+        deleteChoice === 'future',
+        deleteChoice === 'series',
+        deleteChoice === 'matching',
+      );
       setDeleteDialogOpen(false);
       setTaskToDelete(null);
       
@@ -641,6 +665,12 @@ const Home: React.FC = () => {
           Bienvenue dans votre assistant de vie familiale
         </Typography>
       </Box>
+
+      {todayVacation && (
+        <Alert icon={<BeachAccess />} severity="info" sx={{ mb: 3 }}>
+          Aujourd’hui est un jour de vacances : <strong>{todayVacation.title}</strong>.
+        </Alert>
+      )}
 
       {/* Sélecteur d'enfant pour les parents */}
       {authState.currentUser?.isParent && children.length > 0 && (
@@ -956,7 +986,6 @@ const Home: React.FC = () => {
                                     )}
                                   </Box>
                                 }
-                                secondary={task.description}
                               />
                             </ListItem>
                           );
@@ -1027,6 +1056,27 @@ const Home: React.FC = () => {
                               />
                             </ListItem>
                           );
+                        } else if (item.type === 'vacation') {
+                          const vacation = item.data as Vacation;
+                          return (
+                            <ListItem
+                              key={item.id}
+                              sx={{
+                                mb: 1,
+                                mx: 1,
+                                borderRadius: 2,
+                                bgcolor: '#e0f7fa',
+                                border: '1px solid #80deea',
+                                borderLeft: '4px solid #0097a7'
+                              }}
+                            >
+                              <ListItemIcon><BeachAccess sx={{ color: '#00838f' }} /></ListItemIcon>
+                              <ListItemText
+                                primary={`Vacances · ${vacation.title}`}
+                                secondary="Information calendrier"
+                              />
+                            </ListItem>
+                          );
                         }
                         return null;
                       })}
@@ -1070,27 +1120,13 @@ const Home: React.FC = () => {
                     <strong>Options de suppression :</strong>
                     <Box sx={{ mt: 2 }}>
                       <FormControl component="fieldset">
-                        <RadioGroup
-                          value={deleteChoice}
-                          onChange={(e) => setDeleteChoice(e.target.value as 'single' | 'series')}
-                        >
-                          <FormControlLabel
-                            value="single"
-                            control={<Radio />}
-                            label={
-                              taskToDelete.parentTaskId 
-                                ? "Supprimer uniquement cette occurrence" 
-                                : "Supprimer uniquement cette occurrence (garder les futures)"
-                            }
-                          />
+                        <RadioGroup value={deleteChoice} onChange={(e) => setDeleteChoice(e.target.value as typeof deleteChoice)}>
+                          {taskToDelete.parentTaskId && <FormControlLabel value="single" control={<Radio />} label="Supprimer uniquement cette occurrence" />}
+                          {taskToDelete.parentTaskId && <FormControlLabel value="future" control={<Radio />} label="Supprimer cette occurrence et toutes les suivantes" />}
                           <FormControlLabel
                             value="series"
                             control={<Radio />}
-                            label={
-                              taskToDelete.parentTaskId
-                                ? "Supprimer cette occurrence et toutes les occurrences futures"
-                                : "Supprimer cette tâche et toutes les occurrences futures"
-                            }
+                            label="Supprimer toute la série (passé et futur)"
                           />
                         </RadioGroup>
                       </FormControl>
@@ -1099,8 +1135,17 @@ const Home: React.FC = () => {
                 )}
                 
                 {!taskToDelete.isRecurring && !taskToDelete.parentTaskId && (
-                  <><br /><br />
-                  <strong>Note :</strong> Cette tâche sera définitivement supprimée.
+                  <>
+                    <br /><br />
+                    <strong>Options de suppression :</strong>
+                    <Box sx={{ mt: 2 }}>
+                      <FormControl component="fieldset">
+                        <RadioGroup value={deleteChoice} onChange={(e) => setDeleteChoice(e.target.value as typeof deleteChoice)}>
+                          <FormControlLabel value="single" control={<Radio />} label="Supprimer uniquement cette tâche" />
+                          <FormControlLabel value="matching" control={<Radio />} label="Supprimer toutes les tâches du même nom pour les mêmes enfants" />
+                        </RadioGroup>
+                      </FormControl>
+                    </Box>
                   </>
                 )}
               </>
