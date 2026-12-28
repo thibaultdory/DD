@@ -6,6 +6,8 @@ from authlib.integrations.starlette_client import OAuth, OAuthError
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 from urllib.parse import urlencode
+from collections.abc import Mapping
+from typing import Any
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -34,8 +36,10 @@ def serialize_user(user: User):
         "profilePicture": user.profile_picture,
     }
 
-def get_verified_email(user_info: dict) -> str | None:
+def get_verified_email(user_info: Mapping[str, Any] | None) -> str | None:
     """Return a normalized verified Google email, or reject the identity."""
+    if user_info is None:
+        return None
     email = user_info.get("email")
     if not isinstance(email, str) or user_info.get("email_verified") is not True:
         return None
@@ -63,10 +67,11 @@ async def auth_callback(request: Request, db: AsyncSession = Depends(get_db)):
     try:
         logger.info("Processing OAuth callback")
         token = await oauth.google.authorize_access_token(request)
-        try:
-            user_info = await oauth.google.parse_id_token(request, token)
-        except Exception:
-            # Fallback to userinfo endpoint if id_token parsing fails
+        # Authlib validates the ID token during authorize_access_token and stores
+        # its claims here. Fall back to Google's userinfo endpoint for providers
+        # or Authlib versions that do not attach them to the token.
+        user_info = token.get("userinfo")
+        if not user_info:
             user_info = await oauth.google.userinfo(token=token)
     except OAuthError:
         logger.error("OAuth authentication failed", exc_info=True)

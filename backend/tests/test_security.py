@@ -41,6 +41,7 @@ class GoogleIdentityTests(unittest.IsolatedAsyncioTestCase):
     def test_unverified_or_missing_email_is_rejected(self):
         self.assertIsNone(get_verified_email({"email": "member@example.com", "email_verified": False}))
         self.assertIsNone(get_verified_email({"email_verified": True}))
+        self.assertIsNone(get_verified_email(None))
 
     async def test_preprovisioned_user_is_accepted(self):
         expected_user = object()
